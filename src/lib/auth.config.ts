@@ -11,6 +11,7 @@ const PROTECTED_PREFIXES = [
 const AUTH_ROUTES = ["/login", "/register"];
 
 export const authConfig = {
+  trustHost: true,
   pages: {
     signIn: "/login",
   },
