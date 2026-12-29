@@ -16,6 +16,7 @@ export type BookActionResult = {
   error?: string;
   success?: string;
   bookId?: string;
+  totalPages?: number | null;
   fieldErrors?: Record<string, string[] | undefined>;
 };
 
@@ -69,6 +70,7 @@ export async function createBookFromSearchAction(input: {
   return {
     success: "Livro adicionado à sua estante!",
     bookId: book.id,
+    totalPages: enriched.totalPages,
   };
 }
 

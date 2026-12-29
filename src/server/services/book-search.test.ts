@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  authorsMatch,
   extractIsbnQuery,
+  isBrazilianIsbn,
+  isValidPageCount,
   mergeAppleWithOpenLibrary,
   normalizeAppleBooksResponse,
   normalizeAppleCoverUrl,
@@ -8,13 +11,68 @@ import {
   normalizeGoogleBooksResponse,
   normalizeGoogleCoverUrl,
   normalizeOpenLibraryResponse,
+  titlesMatchStrictly,
 } from "./book-search";
 
-describe("book-search normalizers & enrichment", () => {
+describe("book-search normalizers, matching & Brazilian edition pages", () => {
   it("identifica consultas por ISBN-10 e ISBN-13 com ou sem hífen", () => {
     expect(extractIsbnQuery("978-85-7657-313-5")).toBe("9788576573135");
     expect(extractIsbnQuery("857657313x")).toBe("857657313X");
     expect(extractIsbnQuery("Duna")).toBeNull();
+  });
+
+  it("reconhece apenas prefixos brasileiros reais (97885, 97865, 85) e rejeita 97985 (KDP EUA)", () => {
+    expect(isBrazilianIsbn("9788576573135")).toBe(true);
+    expect(isBrazilianIsbn("9786558380542")).toBe(true);
+    expect(isBrazilianIsbn("857657313X")).toBe(true);
+    expect(isBrazilianIsbn("9798545118748")).toBe(false);
+    expect(isBrazilianIsbn("9781781103685")).toBe(false);
+  });
+
+  it("descarta contagens de páginas inválidas (0, 1, 5 ou > 10000)", () => {
+    expect(isValidPageCount(0)).toBe(false);
+    expect(isValidPageCount(1)).toBe(false);
+    expect(isValidPageCount(9)).toBe(false);
+    expect(isValidPageCount(10001)).toBe(false);
+    expect(isValidPageCount(96)).toBe(true);
+    expect(isValidPageCount(680)).toBe(true);
+  });
+
+  it("casa autores mesmo quando a Apple inclui tradutor separado por & e evita colisão de parentes", () => {
+    expect(authorsMatch("J.K. Rowling & Lia Wyler", "J. K. Rowling")).toBe(true);
+    expect(authorsMatch("Antoine de Saint-Exupéry", "Antoine de Saint Exupery")).toBe(true);
+    expect(authorsMatch("Brian Herbert & Kevin J. Anderson", "Frank Herbert")).toBe(false);
+    expect(authorsMatch("RocketPig", "Frank Herbert")).toBe(false);
+  });
+
+  it("faz correspondência estrita de títulos evitando páginas de sequências ou box/coleções", () => {
+    expect(titlesMatchStrictly("Duna", "Duna")).toBe(true);
+    expect(
+      titlesMatchStrictly("Hábitos atómicos. Edición especial", "HABITOS ATOMICOS")
+    ).toBe(true);
+    expect(
+      titlesMatchStrictly(
+        "A hipótese do amor: Novo Capítulo Extra",
+        "A hipótese do amor"
+      )
+    ).toBe(true);
+    expect(titlesMatchStrictly("O Hobbit", "Hobbit")).toBe(true);
+
+    // Casos que causavam páginas erradas antes:
+    expect(titlesMatchStrictly("Messias de Duna", "Duna")).toBe(false);
+    expect(titlesMatchStrictly("Duna: Casa Atreides", "Duna")).toBe(false);
+    expect(
+      titlesMatchStrictly(
+        "É assim que começa (Vol. 2 É assim que acaba)",
+        "É assim que acaba"
+      )
+    ).toBe(false);
+    expect(
+      titlesMatchStrictly(
+        "Harry Potter: A Coleção Completa (1-7)",
+        "Harry Potter e a Pedra Filosofal"
+      )
+    ).toBe(false);
   });
 
   it("converte capa Google Books para https e remove edge=curl", () => {
@@ -83,7 +141,7 @@ describe("book-search normalizers & enrichment", () => {
     expect(results[0]?.totalPages).toBe(680);
   });
 
-  it("normaliza resposta da BrasilAPI (ISBN)", () => {
+  it("normaliza resposta da BrasilAPI descartando page_count 0", () => {
     const book = normalizeBrasilApiResponse({
       isbn: "9788576573135",
       title: "Duna",
@@ -103,40 +161,67 @@ describe("book-search normalizers & enrichment", () => {
       totalPages: 680,
       publishedYear: "2017",
     });
+
+    const zeroPages = normalizeBrasilApiResponse({
+      isbn: "9788576573135",
+      title: "Duna",
+      authors: ["Frank Herbert"],
+      page_count: 0,
+    });
+    expect(zeroPages?.totalPages).toBeNull();
   });
 
-  it("ordena Open Library por popularidade e herda páginas nos resultados da Apple", () => {
+  it("usa título da edição em português e prioriza páginas exatas da edição BR sobre mediana global", () => {
     const olResults = normalizeOpenLibraryResponse([
       {
-        key: "/works/OL1W",
-        title: "Hábitos Atômicos (estudo obscuro)",
-        author_name: ["Outro Autor"],
-        number_of_pages_median: 40,
-        edition_count: 1,
-      },
-      {
-        key: "/works/OL2W",
-        title: "Hábitos atómicos",
-        author_name: ["James Clear"],
-        isbn: ["9786075691251"],
-        number_of_pages_median: 328,
-        edition_count: 85,
+        key: "/works/OL893414W",
+        title: "Dune",
+        author_name: ["Frank Herbert"],
+        isbn: ["9788576573135"],
+        number_of_pages_median: 605,
+        edition_count: 156,
+        editions: {
+          docs: [
+            {
+              title: "Duna",
+              language: ["por"],
+              isbn: ["9788576573135"],
+            },
+          ],
+        },
       },
     ]);
 
-    expect(olResults[0]?.title).toBe("Hábitos atómicos");
+    expect(olResults[0]?.title).toBe("Duna");
+    expect(olResults[0]?.isbn).toBe("9788576573135");
 
     const appleResults = normalizeAppleBooksResponse([
       {
-        trackId: 99,
-        trackName: "Hábitos Atômicos",
-        artistName: "James Clear",
+        trackId: 1040127121,
+        trackName: "Duna",
+        artistName: "Frank Herbert",
         artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg",
+      },
+      {
+        trackId: 1040127443,
+        trackName: "Messias de Duna",
+        artistName: "Frank Herbert",
+        artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/y/100x100bb.jpg",
       },
     ]);
 
-    const merged = mergeAppleWithOpenLibrary(appleResults, olResults);
-    expect(merged[0]?.totalPages).toBe(328);
-    expect(merged[0]?.isbn).toBe("9786075691251");
+    const exactEditionPages = new Map<string, number>([["9788576573135", 680]]);
+    const merged = mergeAppleWithOpenLibrary(
+      appleResults,
+      olResults,
+      exactEditionPages
+    );
+
+    // Duna recebe 680 (edição brasileira exata) em vez de 605 (mediana global)
+    expect(merged[0]?.totalPages).toBe(680);
+    expect(merged[0]?.isbn).toBe("9788576573135");
+
+    // Messias de Duna NÃO herda as 680 páginas de Duna
+    expect(merged[1]?.totalPages).toBeNull();
   });
 });

@@ -72,6 +72,12 @@ export const bookSearchQuerySchema = z.object({
     .trim()
     .min(2, "Digite pelo menos 2 caracteres para buscar.")
     .max(120, "A busca é muito longa."),
+  page: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(10)
+    .default(1),
 });
 
 const baseBookSchema = z.object({

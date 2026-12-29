@@ -84,7 +84,9 @@ O usuário deve poder criar uma conta e manter seus livros e sessões sincroniza
 ### RF-02: Catálogo e Estante de Livros
 O usuário deve gerenciar os livros que está lendo, quer ler ou já finalizou.
 
-- **RF-02.1 (Busca Externa):** Pesquisar livros por título, autor ou ISBN consultando a **Google Books API** (com fallback para **Open Library API** caso indisponível ou sem resultado).
+- **RF-02.1 (Busca Externa com Paginação e Páginas Precisas):** Pesquisar livros por título, autor ou ISBN consultando fontes gratuitas (BrasilAPI, Google Books quando configurada, Apple Books BR e Open Library), com:
+  - **Paginação ("Ver mais livros"):** botão ao final da lista de resultados para carregar mais livros sob demanda sem perder os resultados já carregados;
+  - **Contagem de páginas confiável:** priorizar o número exato de páginas da edição brasileira (ISBN `97885`/`97865`) com correspondência estrita de título/autor (evitando atribuir páginas de outro volume ou coleção) e permitir ajustar/informar o total de páginas da própria edição antes ou depois de adicionar à estante.
 - **RF-02.2 (Cadastro Manual):** Permitir cadastrar um livro manualmente informando: título (obrigatório), autor (obrigatório), total de páginas (opcional, recomendado), URL ou upload de capa (opcional).
 - **RF-02.3 (Estante e Status):** Cada livro na estante do usuário possui um status:
   - `READING` (Lendo agora)

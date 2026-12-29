@@ -95,13 +95,17 @@ flowchart TB
   - Ao retomar: `startedAt = now`, `status = 'RUNNING'`.
   - No front-end, `requestAnimationFrame` ou `setInterval(250ms)` recalcula a diferença contra `Date.now()` (com pequeno offset de clock servidor-cliente se necessário) e escuta o evento `document.visibilitychange` para ressincronizar ao destravar a tela.
 
-### ADR-03: Busca de Livros Multi-Fonte Gratuita e Enriquecimento de Páginas
-- **Decisão:** Encapsular a busca em `src/server/services/book-search.ts` com estratégia multi-fonte 100% gratuita e sem dependência obrigatória de API key:
-  1. **Consulta por ISBN (10 ou 13 dígitos):** Consulta primeiro a **BrasilAPI** (`/api/isbn/v1/{isbn}`, que agrega CBL, Mercado Editorial e Open Library) trazendo edição brasileira com capa e número de páginas; com fallback para Google Books (se houver chave) e Open Library.
-  2. **Consulta por título/autor:**
-     - Quando `GOOGLE_BOOKS_API_KEY` estiver configurada no `.env`, consulta a **Google Books API** (priorizando relevância e normalizando capas HTTPS sem `&edge=curl`).
-     - Sem API key (ou se Google retornar erro/429), consulta em paralelo **Apple Books BR** (`itunes.apple.com/search?media=ebook&country=BR`, com capas promovidas para `600x600bb`) e **Open Library** (com header `User-Agent` explícito e ranking por `edition_count`), cruzando os resultados por título/autor para preencher `totalPages` e `isbn` nos resultados da Apple.
-  3. **Enriquecimento ao salvar (`enrichBookMetadata`):** Ao adicionar um livro vindo da busca sem `totalPages`, o servidor faz uma consulta rápida (timeout 3s) na BrasilAPI (se houver ISBN) ou Open Library (`title` + `author`) para completar o número de páginas automaticamente antes de gravar no Postgres.
+### ADR-03: Busca de Livros Multi-Fonte Gratuita, Paginação e Precisão de Páginas
+- **Decisão:** Encapsular a busca em `src/server/services/book-search.ts` com estratégia multi-fonte 100% gratuita, paginação real (`page >= 1`, `PAGE_SIZE = 12`) e resolução prioritária de páginas da edição brasileira:
+  1. **Consulta por ISBN (10 ou 13 dígitos):** Consulta em paralelo **BrasilAPI** (`/api/isbn/v1/{isbn}`) e **Open Library Books API** (`/api/books?bibkeys=ISBN:...&jscmd=data`) para garantir título, capa e contagem exata de páginas mesmo quando a CBL retornar `0`/`null`; fallback para Google Books (se houver chave) e Open Library Search.
+  2. **Consulta por título/autor paginada (`GET /api/books/search?q=<termo>&page=<n>`):**
+     - Retorna `{ results, provider, page, hasMore }`.
+     - Quando `GOOGLE_BOOKS_API_KEY` estiver configurada no `.env`, consulta a **Google Books API** com `startIndex = (page - 1) * 12`.
+     - Sem API key (ou se Google retornar erro/429), consulta **Apple Books BR** (`limit=100`, cacheado 1h e fatiado por página) e **Open Library** (incluindo campo `editions.title` para casar títulos em português e `editions.isbn` para coletar ISBNs brasileiros `97885...`/`97865...`). Quando os resultados da Apple acabam, a paginação continua automaticamente com resultados deduplicados da Open Library.
+  3. **Resolução exata de páginas (zero falsos-positivos):**
+     - Correspondência estrita entre Apple e Open Library comparando título principal e títulos de edições em português + qualquer sobrenome de autor (lidando com tradutores separados por `&`/`,`), bloqueando colisões entre sequências (ex.: *"Messias de Duna"* ≠ *"Duna"*) e box/coleções.
+     - Resolução em lote via `openlibrary.org/api/books?bibkeys=ISBN:...&jscmd=data` (e fallback rápido na BrasilAPI) priorizando ISBNs brasileiros (`97885`/`97865`) sobre a mediana global (`number_of_pages_median`) e descartando valores inválidos (`< 10` ou `> 10000`).
+     - Enriquecimento focado (`enrichBookMetadata`) ao salvar caso algum livro ainda não possua `totalPages`, além de permitir ao leitor informar ou ajustar o total de páginas da sua edição diretamente na interface antes de salvar.
   4. **Cache:** Cache de 1 hora por query (`next: { revalidate: 3600 }`).
   5. **Segurança (SSRF):** Qualquer fetch server-side de imagem de capa (para o gerador de cards) valida que o domínio pertence a uma allowlist segura (`books.google.com`, `books.googleusercontent.com`, `covers.openlibrary.org`, `*.mzstatic.com`, ou domínio próprio de storage).
 
@@ -255,7 +259,7 @@ model ActiveTimer {
   - `session.actions.ts`: `createManualSession`, `updateSession`, `deleteSession`
 - **Route Handlers (`src/app/api/`):**
   - `POST /api/auth/[...nextauth]` — Auth.js v5
-  - `GET /api/books/search?q=<termo>` — Busca externa normalizada (Google Books + fallback Open Library)
+  - `GET /api/books/search?q=<termo>&page=<n>` — Busca externa paginada e normalizada com resolução prioritária de páginas da edição brasileira (`results`, `provider`, `page`, `hasMore`)
   - `GET /api/sessions/[id]/card` — Gera e retorna `image/png` via `next/og`. Query params validados por Zod:
     - `template`: `sticker` | `story` | `feed`
     - `theme`: `dark` | `light` | `editorial` | `sticker-light` | `sticker-dark`
